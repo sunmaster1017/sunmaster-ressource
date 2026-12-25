@@ -23,4 +23,6 @@ npm.cmd run check
 
 在独立分支的仓库根目录启动 Codex，给出需求和可观察的验收条件。Codex 按 AGENTS.md 阅读代码、补测试、修改实现并循环运行检查。可用任务示例为“让清单刷新后保留勾选状态，增加刷新和重置测试，修复失败项并报告最终检查结果”。
 
-.github/workflows/ci.yml 在推送、PR 和手动触发时使用 Ubuntu、Node 24 和 Chromium 重新验证。CI 仅读取代码，不调用模型、不提交修复。若 CI 失败，将失败日志交给本地 Codex 在原开发分支复现修复，复核差异后再提交。
+.github/workflows/ci.yml 在推送、PR 和手动触发时使用 Ubuntu、Node 24 和 Chromium 重新验证。CI 仅读取代码，不调用模型、不提交修复。npm run check 现在先执行 npm run test:repair，再执行原有检查。只分享脱敏后的错误类别。
+
+独立的手动流程见 [AI_REPAIR.md](AI_REPAIR.md)，启用及撤销见 [SECRETS_SETUP.md](SECRETS_SETUP.md)。repair/policy.mjs 定义校验和报告，driver.mjs 调用 GitHub API，check.sh 在 Linux Docker 中验证候选代码，policy.test.mjs 使用模拟输入。静态检查使用 actionlint 和 bash -n repair/check.sh。不要在包含凭据的本地环境模拟真实模型或发布步骤。
