@@ -1,4 +1,9 @@
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
+import process from 'node:process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mkdtempSync, unlinkSync, rmdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse } from 'yaml'
@@ -7,9 +12,59 @@ import { apply, diagnose, eligible, failure, files, quota, repo, report, safe, t
 const read = path => readFileSync(path, 'utf8')
 const workflow = read('.github/workflows/ai-repair.yml')
 const { jobs, on, permissions } = parse(workflow)
+
+test('live billing gate refuses a manual run before any API access', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'repair-check-'))
+  const file = join(dir, 'summary')
+  const result = spawnSync(process.execPath, ['repair/driver.mjs', 'inspect'], {
+    env: { GITHUB_REPOSITORY: repo, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
+      GITHUB_RUN_ATTEMPT: '1', GITHUB_STEP_SUMMARY: file, AI_REPAIR_ENABLED: 'true' },
+    encoding: 'utf8', timeout: 5000
+  })
+  assert.equal(result.status, 1)
+  assert.match(read(file), /Paid calls blocked/)
+  assert.equal(result.stdout + result.stderr, '')
+  unlinkSync(file)
+  rmdirSync(dir)
+})
+
+test('exact job permissions and credential boundaries', () => {
+  assert.deepEqual(jobs.inspect.permissions, { contents: 'read', actions: 'read', 'pull-requests': 'read' })
+  assert.deepEqual(jobs.publish.permissions, { contents: 'write', actions: 'read', 'pull-requests': 'write' })
+  assert.deepEqual(jobs.report.permissions, {})
+  for (const i of [1, 2]) {
+    assert.deepEqual(jobs['model' + i].permissions, {})
+    const verify = jobs['verify' + i]
+    assert.deepEqual(verify.permissions, { contents: 'read' })
+    assert.doesNotMatch(JSON.stringify(verify), /github\.token|GH_TOKEN|secrets\./)
+  }
+  for (const job of Object.values(jobs)) {
+    for (const step of job.steps) {
+      if (step.uses?.startsWith('actions/checkout')) assert.equal(step.with['persist-credentials'], false)
+      if (step.run) assert.ok(!step.run.includes('${{'))
+    }
+  }
+})
+test('bounded retry only on test failure and no model output in next prompt', () => {
+  assert.match(jobs.verify1.steps.at(-1).run, /== 42/)
+  assert.doesNotMatch(jobs.model2.steps[0].with.prompt, /outputs.patch/)
+  assert.throws(() => quota({ total_count: 1, workflow_runs: [
+    { id: 1, display_title: 'unknown', head_branch: 'main' }
+  ] }, '1', '12', '1'))
+})
+test('container loads the worktree only after verified network disconnect', () => {
+  const sh = read('repair/check.sh')
+  const isolation = sh.indexOf('docker network disconnect bridge')
+  assert.ok(isolation > sh.indexOf('npm ci --ignore-scripts'))
+  assert.ok(sh.indexOf('NetworkSettings.Networks') > isolation)
+  assert.ok(sh.indexOf('tar --exclude=.git') > sh.indexOf('NetworkSettings.Networks'))
+  assert.match(sh, /docker exec -u node/)
+  assert.match(sh, /no-new-privileges/)
+  assert.match(sh, /sha256:[a-f0-9]{64}/)
+})
 const sha = 'a'.repeat(40)
 const own = { full_name: repo }
-const pr = { number: 1, state: 'open', head: { repo: own, ref: target, sha }, base: { repo: own } }
+const pr = { number: 1, state: 'open', head: { repo: own, ref: target, sha }, base: { repo: own, ref: 'main' } }
 const run = { id: 12, repository: own, head_repository: own, head_sha: sha, head_branch: target,
   path: '.github/workflows/ci.yml', name: 'Web CI', status: 'completed', conclusion: 'failure', event: 'push' }
 const gate = (p = pr, r = run) => eligible(p, r, '12', '1')
@@ -22,6 +77,7 @@ test('only failed current Web CI is eligible', () => {
   }
 })
 test('reject forks, other repos and branches', () => {
+  assert.throws(() => gate({ ...pr, base: { repo: own, ref: 'other' } }))
   for (const change of [{ ref: 'main' }, { ref: 'ai-repair/ci-12' }, { repo: { full_name: 'other/repo' } }])
     assert.throws(() => gate({ ...pr, head: { ...pr.head, ...change } }))
   assert.throws(() => gate(pr, { ...run, head_repository: { full_name: 'fork/repo' } }))

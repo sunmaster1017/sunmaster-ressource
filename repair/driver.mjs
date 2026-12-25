@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { Buffer } from 'node:buffer'
 import process from 'node:process'
 /* global fetch, URL */
-import { eligible, quota, decimal, diagnose, failure, files, repo, target, apply, report, safe } from './policy.mjs'
+import { budgetAuthorized, eligible, quota, decimal, diagnose, failure, files, repo, target, apply, report, safe } from './policy.mjs'
 
 const e = process.env
 const { RUN: id, PR: number, SHA: sha, PATCH: raw } = e
@@ -26,7 +26,8 @@ async function api(path, body, logs = false) {
   }
   ok(res.status === 302)
   const url = new URL(res.headers.get('location'))
-  ok(url.protocol === 'https:')
+  ok(url.protocol === 'https:' && !url.username && !url.password &&
+    (url.hostname.endsWith('.blob.core.windows.net') || url.hostname.endsWith('.actions.githubusercontent.com')))
   const log = await fetch(url, { redirect: 'error' })
   ok(log.ok)
   let tail = '', bytes = 0
@@ -63,6 +64,11 @@ async function main() {
   ok(e.GITHUB_REPOSITORY === repo && e.GITHUB_REF === 'refs/heads/main' &&
     e.GITHUB_EVENT_NAME === 'workflow_dispatch' && e.GITHUB_RUN_ATTEMPT === '1')
   if (process.argv[2] === 'inspect') {
+    if (!budgetAuthorized) {
+      summary('Paid calls blocked. No enforceable budget authorization.')
+      process.exitCode = 1
+      return
+    }
     const ref = await inspect()
     quota(await api('/actions/workflows/ai-repair.yml/runs?per_page=100'), e.GITHUB_RUN_ID, id, number)
     const { job, step } = failure((await api('/actions/runs/' + id + '/jobs')).jobs)
@@ -90,7 +96,7 @@ async function main() {
     ok(git('diff', '--name-only') === Object.keys(changes).sort().join('\n'))
     return
   }
-  ok(process.argv[2] === 'publish' && await inspect() === sha)
+  ok(budgetAuthorized && process.argv[2] === 'publish' && await inspect() === sha)
   const patch = apply(raw, await sourceAt(sha))
   const body = report(id, e.PROBLEM, patch, e.ATTEMPT)
   const branch = 'ai-repair/ci-' + id

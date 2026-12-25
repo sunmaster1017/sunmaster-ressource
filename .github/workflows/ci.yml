@@ -19,3 +19,20 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
+
+  isolation:
+    if: github.event_name == 'pull_request' && github.repository == 'sunmaster1017/sunmaster-ressource' && github.head_ref == 'dev/ai-auto-repair' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          path: reviewed
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 694c8ceac98fb58fe58356053d6cdf3ee9326fa1
+          persist-credentials: false
+          path: candidate
+      - run: bash reviewed/repair/check.sh

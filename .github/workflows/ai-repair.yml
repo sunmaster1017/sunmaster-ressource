@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     environment: ai-repair
-    permissions: { contents: read }
+    permissions: {}
     outputs:
       patch: ${{ steps.codex.outputs.final-message }}
     steps:
@@ -101,9 +101,9 @@ jobs:
             echo 'retry=false' >> "$GITHUB_OUTPUT"
             echo 'Attempt 1 — full check passed' >> "$GITHUB_STEP_SUMMARY"
           else
+            [[ $? == 42 ]] || exit 1
             echo 'Attempt 1 — full check failed' >> "$GITHUB_STEP_SUMMARY"
             echo 'retry=true' >> "$GITHUB_OUTPUT"
-
           fi
   model2:
     needs: [inspect, model1, verify1]
@@ -111,7 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     environment: ai-repair
-    permissions: { contents: read }
+    permissions: {}
     outputs:
       patch: ${{ steps.codex.outputs.final-message }}
     steps:
@@ -134,7 +134,7 @@ jobs:
             Only src/main.tsx and src/style.css may be changed. For tests/checklist.spec.ts
             only append new test('... with before empty. Never weaken checks or assertions.
             A separate runner executes npm run check. Never emit credentials or logs.
-            First patch failed full checks. Reconsider against ORIGINAL source. Previous untrusted patch: ${{ toJSON(needs.model1.outputs.patch) }}
+            First patch failed full checks. Reconsider against ORIGINAL source. Use a different minimal approach. No prior model output is trusted.
             ${{ needs.inspect.outputs.context }}
   verify2:
     needs: [inspect, model2]

@@ -3,12 +3,14 @@ import { ok } from 'node:assert/strict'
 
 export const repo = 'sunmaster1017/sunmaster-ressource'
 export const target = 'dev/web-foundation'
+// No live model work until a separately reviewed, enforceable budget exists.
+export const budgetAuthorized = false
 export const files = ['src/main.tsx', 'src/style.css', 'tests/checklist.spec.ts']
 export const causes = ['type mismatch', 'lint error', 'build error', 'UI state', 'test coverage']
 export const decimal = v => /^[1-9]\d{0,14}$/.test(v)
 export function eligible(pr, run, id, number) {
   ok(decimal(id) && decimal(number) && String(pr.number) === number)
-  ok(pr.state === 'open' && !pr.merged && pr.base.repo.full_name === repo)
+  ok(pr.state === 'open' && !pr.merged && pr.base.repo.full_name === repo && pr.base.ref === 'main')
   ok(pr.head.repo.full_name === repo && pr.head.ref === target)
   ok(run.repository.full_name === repo && run.head_repository.full_name === repo)
   ok(String(run.id) === id && run.head_branch === target && run.head_sha === pr.head.sha)
@@ -20,9 +22,11 @@ export function eligible(pr, run, id, number) {
 }
 
 export function quota(history, current, id, number) {
+  ok([current, id, number].every(decimal))
   ok(history.total_count <= 100 && history.total_count === history.workflow_runs.length)
   const rows = history.workflow_runs.filter(r => r.head_branch === 'main')
   const title = 'Repair PR ' + number + ' run ' + id
+  ok(rows.every(r => /^Repair PR [1-9]\d{0,14} run [1-9]\d{0,14}$/.test(r.display_title)))
   ok(rows.some(r => String(r.id) === current && r.display_title === title))
   const prior = rows.filter(r => String(r.id) !== current)
   ok(!prior.some(r => r.display_title.endsWith(' run ' + id)))
@@ -55,10 +59,14 @@ export function safe(text) {
 
 export function apply(raw, source) {
   ok(Buffer.byteLength(raw) <= 5000)
-  const { cause, edits } = JSON.parse(raw)
+  const proposal = JSON.parse(raw)
+  ok(Object.keys(proposal).sort().join() === 'cause,edits')
+  const { cause, edits } = proposal
   ok(causes.includes(cause) && Array.isArray(edits) && edits.length >= 1 && edits.length <= 3)
   const changes = {}
-  for (const { path, before, after } of edits) {
+  for (const edit of edits) {
+    ok(Object.keys(edit).sort().join() === 'after,before,path')
+    const { path, before, after } = edit
     ok(files.includes(path) && !Object.hasOwn(changes, path))
     const original = safe(source[path])
     safe(before)
